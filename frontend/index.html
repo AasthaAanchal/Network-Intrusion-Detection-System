@@ -1,0 +1,195 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>NIDS Live Classifier</title>
+    <!-- Load Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script>
+        tailwind.config = {
+            darkMode: 'class',
+             theme: {
+                extend: {
+                    animation: {
+                        pulse: 'pulse 1.5s cubic-bezier(0.4, 0, 0.6, 1) infinite',
+                    }
+                }
+            }
+        }
+    </script>
+    <style>
+        /* Use a modern, clean font */
+        body { font-family: 'Inter', sans-serif; }
+    </style>
+</head>
+<body class="bg-gray-900 text-gray-100 flex items-center justify-center min-h-screen p-4">
+    
+    <div class="w-full max-w-2xl">
+        <div class="bg-gray-800 shadow-2xl rounded-lg p-8">
+            <h1 class="text-3xl font-bold text-center text-blue-400 mb-2">Network Intrusion Detection System</h1>
+            <!-- This title correctly reflects your winning model's accuracy -->
+            <p class="text-center text-gray-400 mb-6">Enter network flow data to get a live prediction from the Random Forest model (99.84% Acc).</p>
+
+            <!-- Form Container: This will be filled by JavaScript -->
+            <form id="nids-form" class="space-y-4">
+                <div id="form-container" class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <!-- JS will insert form fields here -->
+                    <div class="text-center md:col-span-2 p-4 text-gray-300">
+                        <!-- Loading Spinner -->
+                        <svg class="animate-spin h-5 w-5 inline-block mr-2" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
+                            <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+                            <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
+                        </svg>
+                        Loading form from backend...
+                    </div>
+                </div>
+                
+                <button type="submit" id="submit-btn" class="w-full bg-blue-600 hover:bg-blue-700 text-white font-bold py-3 px-4 rounded-lg transition duration-300 ease-in-out disabled:opacity-50" disabled>
+                    Loading Form...
+                </button>
+            </form>
+
+            <!-- Result Container -->
+            <div id="result-container" class="mt-6 hidden">
+                <h2 class="text-xl font-semibold mb-4 text-center">Prediction Result:</h2>
+                <div id="result-box" class="text-center p-6 rounded-lg">
+                    <p class="text-4xl font-bold" id="prediction-text"></p>
+                    <p class="text-lg text-gray-300" id="confidence-text"></p>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // --- 1. GET ALL OUR HTML ELEMENTS ---
+        const formContainer = document.getElementById('form-container');
+        const form = document.getElementById('nids-form');
+        const submitBtn = document.getElementById('submit-btn');
+        const resultContainer = document.getElementById('result-container');
+        const resultBox = document.getElementById('result-box');
+        const predictionText = document.getElementById('prediction-text');
+        const confidenceText = document.getElementById('confidence-text');
+
+        let topFeatures = []; // This will store the names of the top 10 features
+        const API_URL = "http://127.0.0.1:8000"; // Your FastAPI server address
+
+        // --- 2. ON PAGE LOAD: Fetch the form fields from the API ---
+        window.onload = async () => {
+            try {
+                // Call the /get_form_features endpoint
+                const response = await fetch(`${API_URL}/get_form_features`);
+                if (!response.ok) throw new Error("Could not connect to backend API.");
+                
+                const data = await response.json();
+                topFeatures = data.top_10_features; // Save the feature names
+                const defaults = data.default_values; // Get the default values
+
+                // Clear "Loading..." message
+                formContainer.innerHTML = ''; 
+                submitBtn.innerText = 'Classify Traffic';
+                submitBtn.disabled = false;
+
+                // Dynamically create form fields based on API response
+                topFeatures.forEach((featureName, index) => {
+                    const defaultValue = defaults[featureName];
+                    
+                    const fieldDiv = document.createElement('div');
+                    fieldDiv.className = 'flex flex-col';
+                    
+                    const label = document.createElement('label');
+                    label.htmlFor = `feature_${index}`;
+                    label.className = 'mb-1 text-sm font-medium text-gray-300';
+                    // Clean up feature name for display (e.g., "flow_duration" -> "Flow Duration")
+                    label.innerText = featureName.replace(/_/g, ' ').replace(/\b\w/g, l => l.toUpperCase());
+                    
+                    const input = document.createElement('input');
+                    input.type = 'number';
+                    input.step = 'any'; // Allow floating point numbers
+                    input.id = `feature_${index}`;
+                    input.name = `feature_${index}`;
+                    input.value = defaultValue; // Set the default value from the API
+                    input.className = 'bg-gray-700 border border-gray-600 text-white rounded-lg p-2 focus:ring-blue-500 focus:border-blue-500';
+                    
+                    fieldDiv.appendChild(label);
+                    fieldDiv.appendChild(input);
+                    formContainer.appendChild(fieldDiv);
+                });
+
+            } catch (error) {
+                // Show a helpful error message if the backend isn't running
+                formContainer.innerHTML = `<div class="text-center md:col-span-2 p-4 bg-red-800 text-red-100 rounded-lg">
+                    <strong>Error:</strong> Could not load form.
+                    <p class="text-sm">Is your backend server running? <br><code>python backend/main.py</code> or <code>uvicorn backend.main:app --reload</code></p>
+                    </div>`;
+                submitBtn.innerText = 'Backend Offline';
+            }
+        };
+
+        // --- 3. ON FORM SUBMIT: Send data to API and get prediction ---
+        form.onsubmit = async (e) => {
+            e.preventDefault(); // Prevent the page from reloading
+            
+            // Set button to loading state
+            submitBtn.disabled = true;
+            submitBtn.innerText = 'Classifying...';
+            resultContainer.classList.add('hidden'); // Hide old results
+
+            try {
+                const formData = new FormData(form);
+                const data = {};
+                
+                // Map the form data to the generic 'feature_0', 'feature_1'...
+                // This matches the Pydantic model in our FastAPI backend
+                for(let i = 0; i < topFeatures.length; i++) {
+                    data[`feature_${i}`] = parseFloat(formData.get(`feature_${i}`));
+                }
+
+                // Call the /predict endpoint
+                const response = await fetch(`${API_URL}/predict`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(data) // Send the 10 features as JSON
+                });
+
+                if (!response.ok) throw new Error("Prediction request failed.");
+
+                const result = await response.json();
+                
+                // Display the result
+                displayResult(result);
+
+            } catch (error) {
+                // Show an error if the prediction fails
+                displayResult({
+                    prediction: 'Error',
+                    confidence: 'Could not get prediction from API.',
+                    is_attack: true // Show as an error
+                });
+            } finally {
+                // Re-enable the button
+                submitBtn.disabled = false;
+                submitBtn.innerText = 'Classify Traffic';
+            }
+        };
+
+        // --- 4. HELPER FUNCTION: to display the result ---
+        function displayResult(result) {
+            predictionText.innerText = result.prediction.toUpperCase();
+            confidenceText.innerText = `Confidence: ${result.confidence}`;
+
+            // Style the result box based on whether it's an attack
+            if (result.is_attack) {
+                // Red and pulsing for an attack
+                resultBox.className = 'text-center p-6 rounded-lg bg-red-800 text-red-100 animate-pulse';
+            } else {
+                // Green for benign
+                resultBox.className = 'text-center p-6 rounded-lg bg-green-800 text-green-100';
+            }
+            
+            // Unhide the result container
+            resultContainer.classList.remove('hidden');
+        }
+
+    </script>
+</body>
